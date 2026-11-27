@@ -630,7 +630,7 @@ function renderWL(){
       h('span',{class:'n',text:NAMES[s]||''}),h('span',{class:'c '+(pct==null?'':pct>=0?'up':'down'),text:pct==null?'':(pct>=0?'+':'')+pct.toFixed(2)+'%'}));
     li.onclick=()=>pick(s);li.onkeydown=e=>{if(e.key==='Enter')pick(s)};return li}));
 }
-let wlT=null;const scheduleWL=()=>{if(!wlT)wlT=setTimeout(()=>{wlT=null;renderWL();header()},1000)};
+let wlT=null;const scheduleWL=()=>{if(!wlT)wlT=setTimeout(()=>{wlT=null;renderWL();header();if(!$('tp-alert').hidden&&$('dlg').hidden)renderAlerts()},1000)};
 function renderIvs(){$('ivs').replaceChildren(...IVS.map(([lab,k])=>h('button',{'aria-pressed':String(k===iv),text:lab,onclick:()=>{iv=k;store.set('iv',iv);renderIvs();load()}})))}
 
 /* ================= 불러오기 · 실시간 ================= */
@@ -649,6 +649,7 @@ async function load(){
   primed=false;runAll();
   const n=data.length;main.timeScale().setVisibleLogicalRange({from:Math.max(0,n-140),to:n+4});syncFrom(main);
   header();showOhlc(data.at(-1));renderInds();renderAlerts();
+  if(mode==='live'&&!tWs&&!fWs)openWatch();
   if(mode==='live'){if(isTD(sym))poll=setInterval(()=>tdPoll(my),60000);else openKl(my)}
   else demoT=setInterval(demoTick,1500);
 }
@@ -658,6 +659,7 @@ function onBar(b){
   candle.update(b);if(showVol)volS.update(volData(b));
   if(!isTD(sym)||!prices[sym])prices[sym]={...(prices[sym]||{}),c:b.close};
   header();showOhlc(b);scheduleRun();
+  if(mode==='live')checkPriceAlerts(sym,b.close);
 }
 function openKl(my){
   const host=isBF(sym)?FUT.ws:bn&&bn.ws;if(!host)return;const ws=new WebSocket(`${host}/ws/${raw(sym).toLowerCase()}@kline_${iv}`);klWs=ws;
@@ -689,17 +691,22 @@ function demoTick(){
 }
 /* 관심종목 시세 */
 let tWs=null,fWs=null,tdT=null;
-function openWatch(){
-  if(tWs){tWs.onclose=null;tWs.close();tWs=null}
+function openWatch(){openFut();openSpot();tdStart()}
+function openFut(){
   if(fWs){fWs.onclose=null;fWs.close();fWs=null}
   const fs=watch.filter(isBF);
-  if((futOK||bn)&&fs.length){const ws=new WebSocket(`${FUT.ws}/stream?streams=${fs.map(s=>raw(s).toLowerCase()+'@miniTicker').join('/')}`);fWs=ws;
-    ws.onmessage=e=>{try{const d=JSON.parse(e.data).data,k='BF:'+d.s;prices[k]={c:+d.c,o:+d.o};checkPriceAlerts(k,+d.c);scheduleWL()}catch(x){}};
-    ws.onclose=()=>setTimeout(openWatch,5000)}
-  const bs=watch.filter(s=>!isTD(s)&&!isBF(s));
-  if(bn&&bs.length){const ws=new WebSocket(`${bn.ws}/stream?streams=${bs.map(s=>s.toLowerCase()+'@miniTicker').join('/')}`);tWs=ws;
-    ws.onmessage=e=>{try{const d=JSON.parse(e.data).data;prices[d.s]={c:+d.c,o:+d.o};checkPriceAlerts(d.s,+d.c);scheduleWL()}catch(x){}};
-    ws.onclose=()=>setTimeout(openWatch,5000)}
+  if(!(futOK||bn)||!fs.length)return;
+  const ws=new WebSocket(`${FUT.ws}/stream?streams=${fs.map(s=>raw(s).toLowerCase()+'@miniTicker').join('/')}`);fWs=ws;
+  ws.onmessage=e=>{try{const d=JSON.parse(e.data).data,k='BF:'+d.s;prices[k]={c:+d.c,o:+d.o};checkPriceAlerts(k,+d.c);scheduleWL()}catch(x){}};
+  ws.onclose=()=>{if(fWs===ws){fWs=null;setTimeout(()=>{if(!fWs)openFut()},5000)}}}
+function openSpot(){
+  if(tWs){tWs.onclose=null;tWs.close();tWs=null}
+  const bs=watch.filter(s=>!isTD(s)&&!isBF(s)),sh=bn||BN[0];
+  if(!(bn||futOK)||!bs.length)return;
+  const ws=new WebSocket(`${sh.ws}/stream?streams=${bs.map(s=>s.toLowerCase()+'@miniTicker').join('/')}`);tWs=ws;
+  ws.onmessage=e=>{try{const d=JSON.parse(e.data).data;prices[d.s]={c:+d.c,o:+d.o};checkPriceAlerts(d.s,+d.c);scheduleWL()}catch(x){}};
+  ws.onclose=()=>{if(tWs===ws){tWs=null;setTimeout(()=>{if(!tWs)openSpot()},5000)}}}
+function tdStart(){
   clearInterval(tdT);tdT=null;
   if(tdKey&&watch.some(isTD)){tdWatch();tdT=setInterval(tdWatch,120000)}
 }
@@ -811,7 +818,7 @@ function renderAlerts(){
         h('button',{'aria-pressed':String(a.on),text:a.on?'켜짐':'꺼짐',onclick:()=>{a.on=!a.on;delete prevP[a.id];saveAlerts();renderAlerts()}}),
         h('button',{text:'편집',onclick:()=>openDlg(a)}),
         h('button',{text:'삭제',onclick:()=>{alerts=alerts.filter(x=>x!==a);saveAlerts();renderAlerts()}}))),
-      h('span',{class:'d',text:(a.msg?describe(a)+' · ':'')+(FREQ.find(f=>f[0]===a.freq)||[,''])[1]+' · '+note}))}):[h('li',{class:'empty',text:'알람이 없어요. "+ 알람 만들기"를 눌러 주세요.'})]));
+      h('span',{class:'d',text:(a.msg?describe(a)+' · ':'')+(a.left.k==='price'&&prices[a.sym]?'현재가 '+fmtP(prices[a.sym].c)+' · ':'')+(FREQ.find(f=>f[0]===a.freq)||[,''])[1]+' · '+note}))}):[h('li',{class:'empty',text:'알람이 없어요. "+ 알람 만들기"를 눌러 주세요.'})]));
   $('log').replaceChildren(...(logs.length?logs.map(l=>h('li',{},h('time',{text:new Date(l.t).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}),h('b',{text:l.title}),h('div',{class:'hint',text:l.body}))):[h('li',{class:'empty',text:'아직 울린 알람이 없어요.'})]));
 }
 /* 알람 만들기 창 */
