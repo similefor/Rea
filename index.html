@@ -471,10 +471,11 @@ const uid=()=>Math.random().toString(36).slice(2,9);
 /* ================= 종목·데이터 소스 ================= */
 const IVS=[['1분','1m',60,'1min'],['5분','5m',300,'5min'],['15분','15m',900,'15min'],['1시간','1h',3600,'1h'],['4시간','4h',14400,'4h'],['일','1d',86400,'1day'],['주','1w',604800,'1week']];
 const ivInfo=k=>IVS.find(x=>x[1]===k)||IVS[3];
-const NAMES={BTCUSDT:'비트코인',ETHUSDT:'이더리움',SOLUSDT:'솔라나',XRPUSDT:'리플',DOGEUSDT:'도지',BNBUSDT:'BNB',PAXGUSDT:'금 (PAXG, 1온스 추종)','TD:XAU/USD':'금 현물 (XAU/USD)','TD:WTI/USD':'WTI 원유'};
-const BASE={BTCUSDT:68000,ETHUSDT:3400,SOLUSDT:150,XRPUSDT:.6,DOGEUSDT:.15,BNBUSDT:600,PAXGUSDT:2650,'TD:XAU/USD':2650,'TD:WTI/USD':72};
-const isTD=s=>s.startsWith('TD:');
-const label=s=>isTD(s)?s.slice(3):s.replace(/USDT$/,'/USDT');
+const NAMES={'BF:XAUUSDT':'금 선물 (Binance 무기한)',BTCUSDT:'비트코인',ETHUSDT:'이더리움',SOLUSDT:'솔라나',XRPUSDT:'리플',DOGEUSDT:'도지',BNBUSDT:'BNB',PAXGUSDT:'금 (PAXG, 1온스 추종)','TD:XAU/USD':'금 현물 (XAU/USD)','TD:WTI/USD':'WTI 원유'};
+const BASE={'BF:XAUUSDT':3670,BTCUSDT:68000,ETHUSDT:3400,SOLUSDT:150,XRPUSDT:.6,DOGEUSDT:.15,BNBUSDT:600,PAXGUSDT:3670,'TD:XAU/USD':3670,'TD:WTI/USD':72};
+const isTD=s=>s.startsWith('TD:'),isBF=s=>s.startsWith('BF:'),raw=s=>s.replace(/^(TD|BF):/,'');
+const label=s=>isTD(s)?s.slice(3):isBF(s)?raw(s)+' 선물':s.replace(/USDT$/,'/USDT');
+const FUT={rest:'https://fapi.binance.com',ws:'wss://fstream.binance.com'};let futOK=false;
 const BN=[{rest:'https://api.binance.com',ws:'wss://stream.binance.com:9443'},{rest:'https://data-api.binance.vision',ws:'wss://data-stream.binance.vision'}];
 let bn=null;            // 연결된 Binance 주소
 let tdKey=store.get('tdkey','');
@@ -485,6 +486,8 @@ async function bnFetch(path){
 }
 const bnBar=k=>({time:k[0]/1000+TZ,open:+k[1],high:+k[2],low:+k[3],close:+k[4],volume:+k[5]});
 async function bnKlines(s,iv,endTime){
+  if(isBF(s)){try{const r=await fetch(`${FUT.rest}/fapi/v1/klines?symbol=${raw(s)}&interval=${iv}&limit=1000${endTime?'&endTime='+endTime:''}`);
+    if(r.status===400)throw Object.assign(new Error('없는 종목'),{fatal:true});if(!r.ok)return null;futOK=true;return(await r.json()).map(bnBar)}catch(e){if(e.fatal)throw e;return null}}
   const j=await bnFetch(`/api/v3/klines?symbol=${s}&interval=${iv}&limit=1000${endTime?'&endTime='+endTime:''}`);
   return j?j.map(bnBar):null;
 }
@@ -508,8 +511,9 @@ function genDemo(s,step,n=1000){
 }
 
 /* ================= 상태 ================= */
-let watch=store.get('watch',['BTCUSDT','ETHUSDT','SOLUSDT','XRPUSDT','PAXGUSDT','TD:XAU/USD','TD:WTI/USD']);
-let sym=store.get('sym','BTCUSDT');if(!watch.includes(sym))sym=watch[0];
+let watch=store.get('watch',['BF:XAUUSDT','BTCUSDT','ETHUSDT','SOLUSDT','XRPUSDT','PAXGUSDT','TD:XAU/USD','TD:WTI/USD']);
+if(store.get('ver',1)<2){if(!watch.includes('BF:XAUUSDT'))watch.unshift('BF:XAUUSDT');store.set('watch',watch);store.set('sym','BF:XAUUSDT');store.set('ver',2)}
+let sym=store.get('sym','BF:XAUUSDT');if(!watch.includes(sym))sym=watch[0];
 let iv=store.get('iv','1h');
 let showVol=store.get('vol',true);
 let inds=store.get('inds',null)||[{id:'ma',code:EXAMPLES['이동평균선'],on:true},{id:'rsi',code:EXAMPLES['RSI'],on:true}];
@@ -595,10 +599,11 @@ function header(){
   else{st.textContent='연결 중';st.className='badge'}
   let note='';
   if(mode==='demo'){
-    if(isTD(sym)&&!tdKey&&bn)note='금 현물·원유는 Twelve Data 무료 키가 필요해요. 관심종목 탭 아래에 키를 넣어 주세요. 지금은 연습용 데이터예요.';
+    if(isBF(sym)&&bn)note='Binance 금 선물 시세를 받지 못했어요. 잠시 뒤 다시 열거나 금(PAXG/USDT)으로 봐 주세요. 지금은 연습용 데이터예요.';
+    else if(isTD(sym)&&!tdKey&&bn)note='금 현물·원유는 Twelve Data 무료 키가 필요해요. 관심종목 탭 아래에 키를 넣어 주세요. 지금은 연습용 데이터예요.';
     else if(isTD(sym)&&tdError)note=tdError+' · 지금은 연습용 데이터예요.';
     else note='이 화면에서는 외부 시세 서버에 접속할 수 없어 연습용 데이터를 보여줘요. PC에서 캔들데스크 파일을 열면 실시간 시세로 바뀌어요.';
-  }else if(mode==='live')note=isTD(sym)?'시세: Twelve Data (1분마다 새로고침). 차트를 왼쪽으로 넘기면 과거 데이터를 더 불러와요.':'시세: Binance 실시간. 차트를 왼쪽으로 넘기면 과거 데이터를 더 불러와요.';
+  }else if(mode==='live')note=isTD(sym)?'시세: Twelve Data (1분마다 새로고침). 차트를 왼쪽으로 넘기면 과거 데이터를 더 불러와요.':isBF(sym)?'시세: Binance 금 선물 (XAUUSDT 무기한, 국제 금값을 따라가는 상품) 실시간. 차트를 왼쪽으로 넘기면 과거 데이터를 더 불러와요.':'시세: Binance 실시간. 차트를 왼쪽으로 넘기면 과거 데이터를 더 불러와요.';
   $('srcnote').replaceChildren(note+' ',h('span',{text:'차트 엔진: '}),h('a',{href:'https://github.com/tradingview/lightweight-charts',target:'_blank',rel:'noopener',text:'Lightweight Charts'}),' (Apache-2.0)');
 }
 function showOhlc(b){$('ohlc').replaceChildren(...(b?[['시',b.open],['고',b.high],['저',b.low],['종',b.close]].flatMap(([k,v])=>[k+' ',h('b',{text:fmtP(v)}),' · ']).concat(['량 ',h('b',{text:fmtV(b.volume)})]):[]))}
@@ -642,7 +647,7 @@ function onBar(b){
   header();showOhlc(b);scheduleRun();
 }
 function openKl(my){
-  if(!bn)return;const ws=new WebSocket(`${bn.ws}/ws/${sym.toLowerCase()}@kline_${iv}`);klWs=ws;
+  const host=isBF(sym)?FUT.ws:bn&&bn.ws;if(!host)return;const ws=new WebSocket(`${host}/ws/${raw(sym).toLowerCase()}@kline_${iv}`);klWs=ws;
   ws.onmessage=e=>{try{const k=JSON.parse(e.data).k;onBar({time:k.t/1000+TZ,open:+k.o,high:+k.h,low:+k.l,close:+k.c,volume:+k.v})}catch(x){}};
   ws.onclose=()=>{if(my===seq)setTimeout(()=>{if(my===seq)openKl(my)},3000)};
 }
@@ -670,10 +675,15 @@ function demoTick(){
   onBar(b);checkPriceAlerts(sym,c);scheduleWL();
 }
 /* 관심종목 시세 */
-let tWs=null,tdT=null;
+let tWs=null,fWs=null,tdT=null;
 function openWatch(){
   if(tWs){tWs.onclose=null;tWs.close();tWs=null}
-  const bs=watch.filter(s=>!isTD(s));
+  if(fWs){fWs.onclose=null;fWs.close();fWs=null}
+  const fs=watch.filter(isBF);
+  if((futOK||bn)&&fs.length){const ws=new WebSocket(`${FUT.ws}/stream?streams=${fs.map(s=>raw(s).toLowerCase()+'@miniTicker').join('/')}`);fWs=ws;
+    ws.onmessage=e=>{try{const d=JSON.parse(e.data).data,k='BF:'+d.s;prices[k]={c:+d.c,o:+d.o};checkPriceAlerts(k,+d.c);scheduleWL()}catch(x){}};
+    ws.onclose=()=>setTimeout(openWatch,5000)}
+  const bs=watch.filter(s=>!isTD(s)&&!isBF(s));
   if(bn&&bs.length){const ws=new WebSocket(`${bn.ws}/stream?streams=${bs.map(s=>s.toLowerCase()+'@miniTicker').join('/')}`);tWs=ws;
     ws.onmessage=e=>{try{const d=JSON.parse(e.data).data;prices[d.s]={c:+d.c,o:+d.o};checkPriceAlerts(d.s,+d.c);scheduleWL()}catch(x){}};
     ws.onclose=()=>setTimeout(openWatch,5000)}
@@ -692,10 +702,10 @@ async function tdWatch(){
 function pick(s){if(s===sym)return;sym=s;store.set('sym',sym);renderWL();load()}
 function removeSym(s){if(watch.length<=1)return;watch=watch.filter(x=>x!==s);store.set('watch',watch);if(s===sym)pick(watch[0]);renderWL();openWatch()}
 $('addSymForm').onsubmit=async e=>{e.preventDefault();let v=$('addSym').value.trim().toUpperCase().replace(/[\/\s-]/g,'');
-  if(/^(XAU|GOLD|금)/.test(v))v='TD:XAU/USD';else if(/^(WTI|OIL|CL|원유)/.test(v))v='TD:WTI/USD';
+  if(/^(금선물|XAUUSDT|GOLDF|GC)/.test(v))v='BF:XAUUSDT';else if(/^(XAU|GOLD|금)/.test(v))v='TD:XAU/USD';else if(/^(WTI|OIL|CL|원유)/.test(v))v='TD:WTI/USD';
   else{if(!/^[A-Z0-9]{2,15}$/.test(v)){toast('종목 이름을 확인해 주세요','예: ADAUSDT');return}if(!/(USDT|USDC|BTC|ETH|FDUSD)$/.test(v))v+='USDT'}
   if(watch.includes(v)){pick(v);return}
-  if(!isTD(v)&&bn){try{const j=await bnFetch('/api/v3/ticker/price?symbol='+v);if(!j){toast('시세 서버에 연결하지 못했어요','');return}}catch(x){toast('그런 종목이 없어요',v);return}}
+  if(!isTD(v)&&!isBF(v)&&bn){try{const j=await bnFetch('/api/v3/ticker/price?symbol='+v);if(!j){toast('시세 서버에 연결하지 못했어요','');return}}catch(x){toast('그런 종목이 없어요',v);return}}
   watch.push(v);store.set('watch',watch);$('addSym').value='';renderWL();openWatch();pick(v)};
 $('tdKey').value=tdKey;
 $('tdForm').onsubmit=e=>{e.preventDefault();tdKey=$('tdKey').value.trim();store.set('tdkey',tdKey);toast(tdKey?'키를 저장했어요':'키를 지웠어요','');openWatch();if(isTD(sym))load()};

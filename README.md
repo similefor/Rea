@@ -2,7 +2,7 @@
 
 트레이딩뷰처럼 쓰는 자체 차트 웹앱. 파일 하나(`index.html`)로 돌아가요.
 
-**바로 열기:** https://similefor.github.io/rea/
+**바로 열기:** https://similefor.github.io/Rea/
 
 ## 기능
 - 실시간 시세: 코인(Binance), 1분·5분·15분·1시간·4시간·일·주봉
