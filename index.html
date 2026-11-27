@@ -174,6 +174,14 @@ details code{font-family:var(--mono);font-size:.74rem}
         <button id="btnNotif">기기 알림 켜기</button>
         <button id="btnTest">소리 테스트</button>
       </div>
+      <h3>아이폰·애플워치로 받기 (ntfy)</h3>
+      <p class="hint">1. 앱스토어에서 무료 앱 <b>ntfy</b> 설치 → 2. 앱에서 + 를 눌러 아래 <b>주제 이름</b>을 그대로 넣고 구독 → 3. "테스트 푸시"를 눌러 폰·워치에 오는지 확인. PC에서도 같은 주제 이름을 넣어 두면, PC에 차트를 켜 두는 동안 울린 알람이 폰과 워치로 와요. 주제 이름은 남이 모르게 그대로 두세요.</p>
+      <form class="row" id="ntfyForm">
+        <input id="ntfyTopic" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="ntfy 주제 이름">
+        <button type="submit">저장</button>
+        <button type="button" id="btnCopy">복사</button>
+        <button type="button" id="btnPush">테스트 푸시</button>
+      </form>
       <p class="hint" id="notifHint">알람이 울리면 화면 알림과 소리가 나요. 이 페이지가 열려 있을 때만 확인돼요. 가격 알람은 관심종목 전체를, 지표 알람은 그 종목·시간봉 차트를 볼 때 확인해요.</p>
       <h3>울린 기록</h3>
       <ul class="list log" id="log"></ul>
@@ -520,7 +528,12 @@ let inds=store.get('inds',null)||[{id:'ma',code:EXAMPLES['이동평균선'],on:t
 let alerts=store.get('alerts2',[]);
 let logs=store.get('log',[]);
 let data=[],mode='load',prices={},lastRun={},scriptErr={};
-const saveInds=()=>store.set('inds',inds),saveAlerts=()=>store.set('alerts2',alerts);
+const saveInds=()=>store.set('inds',inds),saveAlerts=()=>{store.set('alerts2',alerts);scheduleSync()};
+const isServerAlert=a=>a.left.k==='price'&&a.right.k==='value'&&!isTD(a.sym);
+let syncT=null;function scheduleSync(){clearTimeout(syncT);syncT=setTimeout(syncServer,1500)}
+async function syncServer(){if(typeof ntfyTopic==='undefined'||!ntfyTopic)return;
+  const list=alerts.filter(isServerAlert).map(a=>({id:a.id,sym:a.sym,label:label(a.sym),iv:a.iv,op:a.op,v:a.right.v,freq:a.freq,on:a.on,msg:a.msg}));
+  try{await fetch('https://ntfy.sh/',{method:'POST',body:JSON.stringify({topic:ntfyTopic+'-cfg',message:JSON.stringify({v:1,alerts:list})})})}catch(e){}}
 
 /* ================= 차트 ================= */
 const LW=LightweightCharts;
@@ -755,6 +768,7 @@ function fire(a,detail){
   const title=a.msg||describe(a);
   logs.unshift({t:Date.now(),title,body:describe(a)+' · '+detail});logs=logs.slice(0,40);store.set('log',logs);
   toast('🔔 '+title,detail);beep();try{navigator.vibrate&&navigator.vibrate([150,80,150])}catch(e){}
+  if(!isServerAlert(a))push(title,detail);
   try{if('Notification'in window&&Notification.permission==='granted')new Notification('캔들데스크 알람',{body:title+'\n'+detail})}catch(e){}
   renderAlerts();
 }
@@ -791,7 +805,7 @@ function checkChartAlerts(){
 }
 function renderAlerts(){
   $('alist').replaceChildren(...(alerts.length?alerts.map(a=>{
-    const note=a.left.k==='price'&&a.right.k==='value'?'관심종목 시세로 확인':'이 종목·'+ivInfo(a.iv)[0]+' 차트를 볼 때 확인';
+    const note=isServerAlert(a)?'서버가 24시간 확인 · 워치로 푸시':a.left.k==='price'&&a.right.k==='value'?'관심종목 시세로 확인':'이 종목·'+ivInfo(a.iv)[0]+' 차트를 볼 때 확인';
     return h('li',{class:'al'+(a.on?'':' off')},
       h('div',{class:'ir'},h('span',{class:'t',text:a.msg||describe(a)}),h('span',{class:'ibtns'},
         h('button',{'aria-pressed':String(a.on),text:a.on?'켜짐':'꺼짐',onclick:()=>{a.on=!a.on;delete prevP[a.id];saveAlerts();renderAlerts()}}),
@@ -845,11 +859,28 @@ $('aOk').onclick=()=>{
 };
 $('bAlarm').onclick=()=>openDlg();$('btnAlarm2').onclick=()=>openDlg();
 /* 소리·알림 */
-let ac=null;
-document.addEventListener('pointerdown',()=>{try{if(!ac)ac=new(window.AudioContext||window.webkitAudioContext)();else if(ac.state==='suspended')ac.resume()}catch(e){}},{passive:true});
-function beep(){if(!ac)return;try{const t=ac.currentTime;[0,.22].forEach(d=>{const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;
-  g.gain.setValueAtTime(.0001,t+d);g.gain.exponentialRampToValueAtTime(.25,t+d+.02);g.gain.exponentialRampToValueAtTime(.0001,t+d+.18);o.connect(g).connect(ac.destination);o.start(t+d);o.stop(t+d+.2)})}catch(e){}}
-$('btnTest').onclick=()=>setTimeout(()=>{beep();toast('🔔 소리 테스트','알람이 울리면 이렇게 알려 드려요')},50);
+/* 아이폰은 무음 스위치가 켜져 있으면 Web Audio 가 안 나서, 오디오 파일(<audio>)로 소리를 낸다 */
+function makeBeepWav(){const sr=22050,len=Math.floor(sr*0.9),buf=new ArrayBuffer(44+len*2),v=new DataView(buf);
+  const w=(o,str)=>{for(let i=0;i<str.length;i++)v.setUint8(o+i,str.charCodeAt(i))};
+  w(0,'RIFF');v.setUint32(4,36+len*2,true);w(8,'WAVE');w(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,len*2,true);
+  for(let i=0;i<len;i++){const t=i/sr,seg=t%0.3,on=seg<0.18&&t<0.85,env=on?Math.min(1,seg/0.01,(0.18-seg)/0.02):0;
+    v.setInt16(44+i*2,Math.sin(2*Math.PI*(t<0.3?880:t<0.6?988:1175)*t)*env*0.8*32767,true)}
+  return URL.createObjectURL(new Blob([buf],{type:'audio/wav'}))}
+const beepAudio=new Audio(makeBeepWav());beepAudio.preload='auto';beepAudio.setAttribute('playsinline','');
+let audioReady=false;
+function unlockAudio(){if(audioReady)return;beepAudio.muted=true;const p=beepAudio.play();
+  if(p&&p.then)p.then(()=>{beepAudio.pause();beepAudio.currentTime=0;beepAudio.muted=false;audioReady=true}).catch(()=>{beepAudio.muted=false});else{beepAudio.muted=false}}
+['touchend','click','keydown'].forEach(ev=>document.addEventListener(ev,unlockAudio,{passive:true}));
+function beep(){try{beepAudio.muted=false;beepAudio.currentTime=0;const p=beepAudio.play();if(p&&p.catch)p.catch(()=>toast('소리를 낼 수 없어요','화면을 한 번 눌러 주면 다음부터 소리가 나요'))}catch(e){}}
+let ntfyTopic=store.get('ntfy','');if(!ntfyTopic){ntfyTopic='candledesk-'+Math.random().toString(36).slice(2,12);store.set('ntfy',ntfyTopic)}
+$('ntfyTopic').value=ntfyTopic;setTimeout(syncServer,3000);
+async function push(title,body){if(!ntfyTopic)return false;
+  try{const r=await fetch('https://ntfy.sh/',{method:'POST',body:JSON.stringify({topic:ntfyTopic,title:'🔔 '+title,message:body||title,priority:5,tags:['chart_with_upwards_trend']})});return r.ok}catch(e){return false}}
+$('ntfyForm').onsubmit=e=>{e.preventDefault();const v=$('ntfyTopic').value.trim();if(v&&!/^[A-Za-z0-9_-]{6,64}$/.test(v)){toast('주제 이름은 영문·숫자·-·_ 로 6자 이상이어야 해요','');return}ntfyTopic=v;store.set('ntfy',v);syncServer();toast(v?'저장했어요':'푸시를 껐어요',v)};
+$('btnCopy').onclick=()=>{const v=$('ntfyTopic').value;navigator.clipboard.writeText(v).then(()=>toast('주제 이름을 복사했어요',v),()=>{$('ntfyTopic').select();toast('길게 눌러 복사해 주세요',v)})};
+$('btnPush').onclick=async()=>{const ok=await push('캔들데스크 테스트','이 알림이 보이면 알람 푸시 준비 완료예요');toast(ok?'테스트 푸시를 보냈어요':'푸시를 보내지 못했어요',ok?'폰의 ntfy 앱과 워치를 확인해 주세요':'인터넷 연결이나 주제 이름을 확인해 주세요')};
+$('btnTest').onclick=()=>{beep();toast('🔔 소리 테스트','소리가 안 나면 아이폰 소리 크기(미디어 볼륨)를 올려 주세요')};
 function notifLabel(){const p='Notification'in window?Notification.permission:'none';$('btnNotif').textContent=p==='granted'?'기기 알림 켜짐':'기기 알림 켜기';$('btnNotif').setAttribute('aria-pressed',String(p==='granted'))}
 $('btnNotif').onclick=async()=>{if(!('Notification'in window)){toast('이 브라우저는 기기 알림을 지원하지 않아요','화면 알림과 소리는 울려요');return}
   try{const p=await Notification.requestPermission();if(p!=='granted')toast('기기 알림 권한을 받지 못했어요','화면 알림과 소리는 그대로 울려요')}catch(e){toast('기기 알림 권한을 받지 못했어요','화면 알림과 소리는 그대로 울려요')}notifLabel()};
