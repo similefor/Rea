@@ -617,7 +617,7 @@ function header(){
     else if(isTD(sym)&&tdError)note=tdError+' · 지금은 연습용 데이터예요.';
     else note='이 화면에서는 외부 시세 서버에 접속할 수 없어 연습용 데이터를 보여줘요. PC에서 캔들데스크 파일을 열면 실시간 시세로 바뀌어요.';
   }else if(mode==='live')note=isTD(sym)?'시세: Twelve Data (1분마다 새로고침). 차트를 왼쪽으로 넘기면 과거 데이터를 더 불러와요.':isBF(sym)?'시세: Binance 금 선물 (XAUUSDT 무기한, 국제 금값을 따라가는 상품) 실시간. 차트를 왼쪽으로 넘기면 과거 데이터를 더 불러와요.':'시세: Binance 실시간. 차트를 왼쪽으로 넘기면 과거 데이터를 더 불러와요.';
-  $('srcnote').replaceChildren(note+' ',h('span',{text:'차트 엔진: '}),h('a',{href:'https://github.com/tradingview/lightweight-charts',target:'_blank',rel:'noopener',text:'Lightweight Charts'}),' (Apache-2.0)');
+  $('srcnote').replaceChildren(note+' ',h('span',{text:'차트 엔진: '}),h('a',{href:'https://github.com/tradingview/lightweight-charts',target:'_blank',rel:'noopener',text:'Lightweight Charts'}),' (Apache-2.0) · '+APP_VER);
 }
 function showOhlc(b){$('ohlc').replaceChildren(...(b?[['시',b.open],['고',b.high],['저',b.low],['종',b.close]].flatMap(([k,v])=>[k+' ',h('b',{text:fmtP(v)}),' · ']).concat(['량 ',h('b',{text:fmtV(b.volume)})]):[]))}
 main.subscribeCrosshairMove(p=>{const b=p.time!=null?data.find(d=>d.time===p.time):null;showOhlc(b||data.at(-1))});
@@ -780,9 +780,10 @@ function fire(a,detail){
   renderAlerts();
 }
 // 가격 vs 숫자: 시세가 들어올 때마다 (관심종목 전체)
+const lastChk={};const APP_VER='v5 (11/27 20:45)';
 function checkPriceAlerts(s,p){
   for(const a of alerts){if(!a.on||a.sym!==s||a.left.k!=='price'||a.right.k!=='value')continue;
-    const p0=prevP[a.id];prevP[a.id]=p;if(p0===undefined&&a.op!=='gt'&&a.op!=='lt')continue;
+    const p0=prevP[a.id];prevP[a.id]=p;lastChk[a.id]=Date.now();if(p0===undefined&&a.op!=='gt'&&a.op!=='lt')continue;
     if(!hit(a.op,p0,p,a.right.v,a.right.v))continue;
     const step=ivInfo(a.iv)[2],bt=Math.floor(Date.now()/1000/step);
     if(a.freq!=='once'&&firedBar[a.id]===bt)continue;firedBar[a.id]=bt;
@@ -818,7 +819,7 @@ function renderAlerts(){
         h('button',{'aria-pressed':String(a.on),text:a.on?'켜짐':'꺼짐',onclick:()=>{a.on=!a.on;delete prevP[a.id];saveAlerts();renderAlerts()}}),
         h('button',{text:'편집',onclick:()=>openDlg(a)}),
         h('button',{text:'삭제',onclick:()=>{alerts=alerts.filter(x=>x!==a);saveAlerts();renderAlerts()}}))),
-      h('span',{class:'d',text:(a.msg?describe(a)+' · ':'')+(a.left.k==='price'&&prices[a.sym]?'현재가 '+fmtP(prices[a.sym].c)+' · ':'')+(FREQ.find(f=>f[0]===a.freq)||[,''])[1]+' · '+note}))}):[h('li',{class:'empty',text:'알람이 없어요. "+ 알람 만들기"를 눌러 주세요.'})]));
+      h('span',{class:'d',text:(a.msg?describe(a)+' · ':'')+(a.left.k==='price'&&prices[a.sym]?'현재가 '+fmtP(prices[a.sym].c)+' · ':'')+(lastChk[a.id]?'마지막 확인 '+new Date(lastChk[a.id]).toLocaleTimeString('ko-KR')+' · ':(a.on&&isServerAlert(a)?'아직 확인 전 · ':''))+(FREQ.find(f=>f[0]===a.freq)||[,''])[1]+' · '+note}))}):[h('li',{class:'empty',text:'알람이 없어요. "+ 알람 만들기"를 눌러 주세요.'})]));
   $('log').replaceChildren(...(logs.length?logs.map(l=>h('li',{},h('time',{text:new Date(l.t).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}),h('b',{text:l.title}),h('div',{class:'hint',text:l.body}))):[h('li',{class:'empty',text:'아직 울린 알람이 없어요.'})]));
 }
 /* 알람 만들기 창 */
